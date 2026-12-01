@@ -17,5 +17,13 @@
       "heading": "Free and open source",
       "subtitle": "github.com/arafat1023/voiceover-studio"
     }
+  },
+  "styled": {
+    "crop": [
+      110,
+      60,
+      1650,
+      825
+    ]
   }
 }

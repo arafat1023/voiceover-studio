@@ -14,5 +14,13 @@
       "heading": "বিনামূল্যে, ওপেন সোর্স",
       "subtitle": "github.com/arafat1023/voiceover-studio"
     }
+  },
+  "styled": {
+    "crop": [
+      110,
+      60,
+      1650,
+      825
+    ]
   }
 }

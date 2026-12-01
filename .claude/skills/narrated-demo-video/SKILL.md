@@ -1,6 +1,6 @@
 ---
 name: narrated-demo-video
-description: Make a narrated product-demo video in Bangla or English with a locally cloned voice, synced highlight boxes and burned-in captions, using the voiceover-studio repo. Use when the user asks for a demo/walkthrough/pitch video with voiceover, to clone a voice for narration, or to re-voice or edit an existing demo video.
+description: Make a narrated product-demo video in Bangla or English with a locally cloned voice, rendered in the styled motion design (camera moves, spotlight highlights, word-by-word captions, kinetic cards), using the voiceover-studio repo. Use when the user asks for a demo/walkthrough/pitch video with voiceover, to clone a voice for narration, or to re-voice or edit an existing demo video.
 ---
 
 # Narrated demo video
@@ -13,6 +13,8 @@ The tooling is the voiceover-studio repo (https://github.com/arafat1023/voiceove
 3. If it isn't found, ask the user where it is, or offer to clone it (cloning is a download, so ask first).
 
 Read its README.md and docs/GUIDE.md before starting; the guide is the full manual. Run every command from the repo root as `.venv/bin/python -m studio.<module> projects/<name>`.
+
+**The final video uses the styled render** (`styled/`, Remotion; see docs/STYLED.md), not the plain ffmpeg build. `studio.build` is still used for `--check` and for videos that need picture-in-picture insets, which the styled render doesn't draw yet. If `styled/node_modules` is missing, run `cd styled && pnpm install` (Node 20+, pnpm).
 
 If `.venv` is missing, run `./setup.sh` (Python 3.12):
 - `LANGUAGES=bn` or `LANGUAGES=en` installs one language only; re-running with a language adds it.
@@ -75,8 +77,13 @@ In guided mode, the steps marked ⏸ are where you stop for the user. In one-sho
    - `box` is `[x, y, w, h]` in the screenshot's own pixels. Get the size with `sips -g pixelWidth -g pixelHeight` (macOS) or Python's PIL.
    - Measure boxes by looking at the screenshot. In a browser, `getBoundingClientRect()` × (screenshot width ÷ `innerWidth`) is exact.
    - Run `studio.build --check` until every anchor resolves.
-7. **Make cards** with `studio.cards` (title, closing, process map frames, insets).
-8. ⏸ **Preview scenes** with `studio.build --only 2,3`. Pull frames with ffmpeg and look at them: is each highlight on the right element, are the captions readable, is anything clipped? Fix what you find. Guided: show the user the preview path and wait. Then run the full `studio.build`.
+7. **Cards.** The styled render draws the title and closing cards itself from `project.json`'s `cards` (heading, subtitle) and `credit`. Run `studio.cards` only for process-map frames or other image cards the cues use.
+8. ⏸ **Preview** with `node styled/render.mjs projects/<name> --still <frame>` on a frame inside each highlight (frame = seconds × 30), or `--frames a-b` for a short clip. Look at each still:
+   - Is every spotlight on the right element after the camera zooms?
+   - Are the captions readable, and does nothing important sit under the caption pill?
+   - Is anything clipped?
+
+   If the screenshots have a margin around the app window (mock-ups, padded captures), set `"styled": {"crop": [x, y, w, h]}` in project.json so only the window shows. Box coordinates stay in full-screenshot pixels. Guided: show the user the preview stills and wait. Then render the whole video: `node styled/render.mjs projects/<name>` → `video-styled.mp4`.
 9. **Report** the output path and length, what you checked, and what to listen for. In one-shot mode, also list the main decisions and point to `DECISIONS.md`. Iterate per the guide's "re-run" table. You can't hear the audio: say so, and let the user judge accent and naturalness.
 
 ## Gotchas
@@ -86,6 +93,8 @@ In guided mode, the steps marked ⏸ are where you stop for the user. In one-sho
 - English: a dot inside a sentence ("e.g.", "Dr.") splits it into two phrases.
 - Each run is a new take; re-run a scene that has a garbled phrase.
 - Box coordinates follow the screenshot size. If the window was resized, re-measure.
-- Captions need ffmpeg with libass; cards need Google Chrome. Bangla needs the Kalpurush font.
+- `studio.build`'s captions need ffmpeg with libass, and `studio.cards` needs Google Chrome; Bangla there needs the Kalpurush font. The styled render loads its own fonts (Inter, Hind Siliguri for Bangla).
+- Styled render: run it with the Bash sandbox off; its headless Chrome can't start inside it ("Target closed"). On some Macs a freshly downloaded headless Chrome also crashes on launch ("icudtl.dat not found in bundle") although its files are complete. Then link `styled/node_modules/.remotion/chrome-headless-shell` to a copy that already runs (from another Remotion project) with `ln -s`; copying it with `cp -R` doesn't help.
+- Styled render word timing is estimated within each phrase. If a caption word lights up visibly early or late, it's that estimate, not the narration.
 - English output carries Resemble's inaudible Perth watermark. Leave it in.
 - Voice audio and client projects are git-ignored. Don't commit or share them without consent.
