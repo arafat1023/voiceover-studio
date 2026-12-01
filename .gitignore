@@ -30,3 +30,8 @@ examples/*/work/
 
 # Promo pipeline dependencies
 promo/node_modules/
+
+# Styled renderer (Remotion): dependencies, prepared copy of the project, previews
+styled/node_modules/
+styled/public/project/
+styled/out/
