@@ -18,10 +18,11 @@ def main() -> None:
     parser.add_argument('text')
     parser.add_argument('out')
     parser.add_argument('--language', default='bn', choices=['bn', 'en'])
+    parser.add_argument('--engine', help='TTS engine (default: indicf5 for bn, chatterbox for en)')
     parser.add_argument('--speed', type=float, default=0.9)
     parser.add_argument('--seconds', type=float, help='force the clip length (for short phrases)')
     args = parser.parse_args()
-    audio, rate = Voice(args.voice, language=args.language).speak(args.text, speed=args.speed, seconds=args.seconds)
+    audio, rate = Voice(args.voice, language=args.language, engine=args.engine).speak(args.text, speed=args.speed, seconds=args.seconds)
     sf.write(args.out, audio, rate)
     print(f'wrote {args.out} ({len(audio) / rate:.1f}s)')
 

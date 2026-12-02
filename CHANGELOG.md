@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **One command:** `studio.make projects/<name>` narrates, draws cards, checks every cue and builds the video (`--styled` for the Remotion render). Each step is skipped when its inputs haven't changed.
+- **Only changed phrases are re-narrated:** takes are cached in `narration/takes/`, keyed by the spoken text, voice clip, engine and settings. A run where nothing changed loads no model. `--fresh` asks for new takes.
+- **Pluggable voice engines:** project.json `"engine"` picks the TTS engine, and `"package.module:Class"` loads one from outside the repo. PyTorch is imported only by the built-in engines.
+- **`tools/split_external.py`:** use narration recorded elsewhere (e.g. ElevenLabs) by cutting it into scenes with Whisper timestamps.
+- **Characters and emotions:** `{rina: afraid}` tags in the narration switch speaker and mood, with voices listed in `"cast"` and one reference clip per emotion (`voices/rina/afraid/`). The model loads once and switches clips per phrase. English also passes `[laugh]`-style sound tags to Chatterbox Turbo. Tags are left out of captions.
+
 ## v0.1.0 (2026-10-15)
 
 First public release.

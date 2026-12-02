@@ -69,7 +69,7 @@ In guided mode, the steps marked ⏸ are where you stop for the user. In one-sho
    - normal spelling for abbreviations and names, with spoken versions in `voice_spellings`
    
    Guided: show the pitch to the user and apply their edits before narrating. One-shot: narrate straight away.
-4. **Narrate** with `studio.narrate` (use `--only N` to redo scenes). Pacing fixes go in project.json: `fixed_seconds`, `comma_scenes`, `slow_scenes`, `pause_before`, `speed`. Set `"retakes": 2` so Whisper checks each phrase and regenerates wrong ones; read any "best take still differs" lines.
+4. **Narrate** with `studio.narrate`. Unchanged phrases reuse their cached take, so re-running after a script edit only speaks what changed; `--only N --fresh` asks for a new take of scene N. Pacing fixes go in project.json: `fixed_seconds`, `comma_scenes`, `slow_scenes`, `pause_before`, `speed`. Set `"retakes": 2` so Whisper checks each phrase and regenerates wrong ones; read any "best take still differs" lines.
 5. **Capture screenshots** into `shots/scene-NNx.png` (or `.jpg`):
    - With Claude in Chrome, open each screen and save a screenshot to disk. Keep one window size for the whole session, and ask before any download.
    - Without it, ask the user for the screenshots, listing each screen and the state it should show.
@@ -83,7 +83,7 @@ In guided mode, the steps marked ⏸ are where you stop for the user. In one-sho
    - Are the captions readable, and does nothing important sit under the caption pill?
    - Is anything clipped?
 
-   If the screenshots have a margin around the app window (mock-ups, padded captures), set `"styled": {"crop": [x, y, w, h]}` in project.json so only the window shows. Box coordinates stay in full-screenshot pixels. Guided: show the user the preview stills and wait. Then render the whole video: `node styled/render.mjs projects/<name>` → `video-styled.mp4`.
+   If the screenshots have a margin around the app window (mock-ups, padded captures), set `"styled": {"crop": [x, y, w, h]}` in project.json so only the window shows. Box coordinates stay in full-screenshot pixels. Guided: show the user the preview stills and wait. Then render the whole video with `studio.make projects/<name> --styled` (narrates only what changed, re-checks the cues) → `video-styled.mp4`.
 9. **Report** the output path and length, what you checked, and what to listen for. In one-shot mode, also list the main decisions and point to `DECISIONS.md`. Iterate per the guide's "re-run" table. You can't hear the audio: say so, and let the user judge accent and naturalness.
 
 ## Gotchas
@@ -91,7 +91,7 @@ In guided mode, the steps marked ⏸ are where you stop for the user. In one-sho
 - Bangla: digits in the narration stop `narrate` early. Write them as words.
 - A wrong `reference.txt` is the top cause of a bad Bangla clone.
 - English: a dot inside a sentence ("e.g.", "Dr.") splits it into two phrases.
-- Each run is a new take; re-run a scene that has a garbled phrase.
+- Takes are cached: re-running gives the same audio. For a garbled phrase use `narrate --only N --fresh`.
 - Box coordinates follow the screenshot size. If the window was resized, re-measure.
 - `studio.build`'s captions need ffmpeg with libass, and `studio.cards` needs Google Chrome; Bangla there needs the Kalpurush font. The styled render loads its own fonts (Inter, Hind Siliguri for Bangla).
 - Styled render: run it with the Bash sandbox off; its headless Chrome can't start inside it ("Target closed"). On some Macs a freshly downloaded headless Chrome also crashes on launch ("icudtl.dat not found in bundle") although its files are complete. Then link `styled/node_modules/.remotion/chrome-headless-shell` to a copy that already runs (from another Remotion project) with `ln -s`; copying it with `cp -R` doesn't help.

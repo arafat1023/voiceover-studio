@@ -19,7 +19,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 
 CI runs both on every push and pull request.
 
-The unit tests cover the text, timing, caption and setup logic. Anything that touches the voice engines, setup.sh or the video build also needs a real run, because CI doesn't download the models (~6 GB):
+The unit tests cover the text, timing, caption and setup logic, and run `narrate` and `make` end to end with a fake engine (`tests/fake_engine.py`). Anything that touches the voice engines, setup.sh or the video build also needs a real run, because CI doesn't download the models (~6 GB):
 
 1. `./setup.sh` (or `LANGUAGES=bn` / `en`), then `.venv/bin/python -m studio.device`
 2. Build both demo projects (see [examples/README.md](examples/README.md)) and watch the result.
@@ -28,6 +28,6 @@ The unit tests cover the text, timing, caption and setup logic. Anything that to
 ## Guidelines
 
 - Keep changes small and focused. Match the existing style (see `pyproject.toml`).
-- New engines: a class in `studio/tts.py` with the same `speak()` contract, a `requirements-<lang>.txt`, setup.sh support, and the licence in `docs/MODELS.md`. Models must allow commercial use and run locally.
+- New engines: first try it as a plug-in (`"engine": "package.module:Class"`, contract at the top of `studio/tts.py`); it needs no change here. To ship one with the studio: the class in `studio/tts.py`, its entry in `ENGINE_SPECS` (`studio/config.py`), a `requirements-<lang>.txt`, setup.sh support, and the licence in `docs/MODELS.md`. Models must allow commercial use and run locally.
 - **Voices and consent:** never commit a real person's voice recording or transcript without their written consent. Corpus voices need their licence and credit (see `voices/speaker-00737/README.txt`).
 - Don't commit client material, generated videos or narration (the `.gitignore` covers the usual paths).
