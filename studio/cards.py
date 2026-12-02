@@ -112,8 +112,12 @@ def render_inset(project: Project, scene: str, spec: dict) -> None:
     render(project, html, project.cards / f'inset-{int(scene):02d}.png', '1540,176')
 
 
-def main() -> None:
-    project = Project.load(sys.argv[1])
+def has_cards(project: Project) -> bool:
+    """Whether the project has any card or inset for make_cards to draw."""
+    return bool(project.get('cards') or project.get('insets'))
+
+
+def make_cards(project: Project) -> None:
     project.cards.mkdir(parents=True, exist_ok=True)
     cards = project.get('cards', {})
     for name in ('title', 'closing'):
@@ -131,6 +135,10 @@ def main() -> None:
     for scene, spec in project.get('insets', {}).items():
         render_inset(project, scene, spec)
     print('cards written to', project.cards)
+
+
+def main() -> None:
+    make_cards(Project.load(sys.argv[1]))
 
 
 if __name__ == '__main__':

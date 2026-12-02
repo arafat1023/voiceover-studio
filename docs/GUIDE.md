@@ -164,11 +164,39 @@ Pacing controls, all in project.json:
 
 Get the pitch reviewed before narrating. Text changes are cheap now; later they cost re-narration and re-timing.
 
+### Characters and emotions
+
+A scene can have more than one speaker, each in their own voice and mood. A tag in the narration switches who speaks until the next tag; every scene starts with the narrator in a neutral voice:
+
+```markdown
+**Narration:**
+The door creaked open. {rina: afraid} Who is there? {narrator} Nobody answered. {rina} Oh, it is only you!
+```
+
+- `{rina}` is Rina in her normal voice; `{rina: afraid}` is Rina, afraid; `{narrator}` switches back. Names and emotions are case-insensitive.
+- List the speakers in project.json. The narrator is `voice` as usual:
+  ```json
+  "cast": {"rina": "voices/rina", "tom": "voices/tom"}
+  ```
+- **An emotion is just another clip of that person.** The models have no emotion setting: they copy the mood of the clip they imitate. So for each emotion, add a subfolder with a clip of the same person speaking in that mood (same rules as any [voice](#2-make-a-voice-once-per-voice), and `make_voice` works for it):
+  ```
+  voices/rina/reference.wav (+ reference.txt)          her normal voice
+  voices/rina/afraid/reference.wav (+ reference.txt)   her, sounding afraid
+  ```
+  The emotion name is simply the folder name, so any word works (`angry`, `whisper`, `excited`). A missing clip stops narration before any audio is made, and says which file to add.
+- **English sound tags:** Chatterbox Turbo also performs `[laugh]`, `[chuckle]` and `[cough]` written into the text (`Oh [laugh] really?`). They are left out of the captions. Bangla doesn't support them.
+- When the speaker changes, the pause is `speaker_gap` (0.5 s) instead of the usual sentence gap.
+- Tags never appear in the captions, and cue phrases in cues.json are matched against the text without them.
+- A tag mid-sentence also splits the phrase there.
+
+Good emotional clips matter more than anything else: a clearly sad 10-second clip gives a clearly sad clone. If you don't have a real person's emotional recordings, open datasets with acted emotions exist, such as [AI4Bharat Rasa](https://github.com/AI4Bharat/Rasa) (Bengali, Assamese and Tamil). Check a dataset's licence before using its voices.
+
 ## 5. Narrate
 
 ```bash
 .venv/bin/python -m studio.narrate projects/my-demo              # all scenes
 .venv/bin/python -m studio.narrate projects/my-demo --only 4,7   # only these scenes
+.venv/bin/python -m studio.narrate projects/my-demo --only 4 --fresh   # a new take of every phrase in scene 4
 .venv/bin/python -m studio.narrate projects/my-demo --voice voices/alice --speed 0.85   # one-off override
 ```
 
@@ -177,9 +205,11 @@ This writes:
 - `narration/timings.json`: start and end of every phrase, used to sync highlights and captions
 - `narration/captions.json`: the caption text
 
-Timing: about 10-20 s per scene on Apple Silicon or a GPU. On a CPU it's several times slower, so use `--only` while iterating.
+Timing: about 10-20 s per scene on Apple Silicon or a GPU. On a CPU it's several times slower.
 
-Listen to every clip. Any phrase can come out odd: a garbled word, a strange stress or a cut-off ending. Every run is a fresh take, so re-run that scene. If one word keeps failing, change its spelling in `voice_spellings`.
+**Only changed phrases are spoken again.** Every take is kept in `narration/takes/`, keyed by the phrase as spoken, the voice clip, the engine, `speed`, `fixed_seconds` and `retakes`. Running `narrate` again reuses every take whose key is unchanged, and doesn't load the model at all if nothing changed. So after fixing one word in the script, a re-run speaks one phrase, not the whole video. A full run (without `--only`) deletes takes that no phrase uses any more.
+
+Listen to every clip. Any phrase can come out odd: a garbled word, a strange stress or a cut-off ending. Because takes are reused, ask for a new one with `--fresh`: `narrate --only N --fresh` speaks scene N again. If one word keeps failing, change its spelling in `voice_spellings`.
 
 **Automatic retakes.** Set `"retakes": 2` in project.json. Whisper then transcribes every phrase as it's generated. If more than 1 word in 10 differs from the script, the phrase is regenerated, up to 2 more times, and the closest take is kept. A phrase that is still off gets a "(best take still differs: …)" line in the output, so you know what to listen to. Digits in the transcript are ignored, so "10" for "ten" doesn't count as an error. This roughly doubles narration time, and it needs the Whisper models (`WITH_ASR=1`, the default). The English template has it on.
 
@@ -293,6 +323,19 @@ The image should be a wide, short crop (about 1500×120). Trigger it in scene 9'
 
 ## 9. Build and iterate
 
+**One command** runs every step and skips what hasn't changed:
+
+```bash
+.venv/bin/python -m studio.make projects/my-demo              # narrate, cards, check cues, build
+.venv/bin/python -m studio.make projects/my-demo --styled     # build with the Remotion render (docs/STYLED.md)
+.venv/bin/python -m studio.make projects/my-demo --force      # redo cards and the video anyway
+.venv/bin/python -m studio.make projects/my-demo --fresh      # also speak every phrase again
+```
+
+`narrate` always runs but reuses unchanged takes. `cards` runs when `project.json`, `assets/` or `shots/` changed. The cue check stops the run with every anchor that isn't in the narration. The video is rebuilt when anything it's made from changed, or when it's missing. What each step last saw is in `work/make-state.json`.
+
+The steps on their own, for previews:
+
 ```bash
 .venv/bin/python -m studio.build projects/my-demo --only 2,3   # preview -> projects/my-demo/work/preview.mp4
 .venv/bin/python -m studio.build projects/my-demo              # full video -> project.json "output"
@@ -308,11 +351,12 @@ Check before you share:
   ```
 - Watch the whole video once with sound.
 
-When you change something, redo only the step that depends on it:
+When you change something, `studio.make` works out what to redo. By hand, redo only the step that depends on it:
 
 | You changed | Re-run |
 |-------------|--------|
 | narration text of a scene | `narrate --only N`, `build --check`, then `build` |
+| nothing, but a phrase sounds wrong | `narrate --only N --fresh`, then `build` |
 | a screenshot or a box | `build --only N` to preview, then `build` |
 | card text, colours, map steps or an inset | `cards`, then `build` |
 | the voice or speed | `narrate` (all scenes), then `build` |
@@ -326,7 +370,10 @@ All keys are optional except where noted.
 |-----|---------|---------|
 | `name` | | label for you |
 | `language` | `bn` | `bn` (Bangla, IndicF5) or `en` (English, Chatterbox); also picks the default font, sentence ends and list words |
+| `engine` | `indicf5` for bn, `chatterbox` for en | the TTS engine; another engine is named as `"package.module:Class"` ([voice engines](#voice-engines)) |
 | `voice` | `voices/speaker-00737` | voice folder (relative to the repo root, or absolute); `builtin` = the English model's own voice |
+| `cast` | `{}` | `{"rina": "voices/rina"}`: the other speakers' voice folders ([characters and emotions](#characters-and-emotions)) |
+| `speaker_gap` | `0.5` | silence when the speaker changes |
 | `speed` | `0.9` | below 1 is slower |
 | `voice_spellings` | `{}` | `{"as written": "as spoken"}`: the voice reads the right side, captions keep the left |
 | `fixed_seconds` | `{}` | `{"exact phrase।": 1.8}`: force a phrase's length |
@@ -342,6 +389,16 @@ All keys are optional except where noted.
 | `video` | | `fps` 30; `lead` 0.5 / `tail` 0.9 (silence before/after each scene); `last_hold` 1.5; `caption_font` "Kalpurush" (bn) / "Arial" (en); `caption_size` 50; `caption_max` 68 (characters per line); `bar` "0x0b2038" (caption bar colour); `highlight` "255,106,48" (box colour, RGB) |
 | `output` | `<project>/video.mp4` | where the full build goes; `~` and absolute paths work, and a relative path is inside the project folder |
 | `pitch` / `cues` | `pitch.md` / `cues.json` | other file names, e.g. to keep two cuts in one project |
+
+## Voice engines
+
+The voice comes from an engine: IndicF5 for Bangla and Chatterbox Turbo for English unless `"engine"` names another. An engine is a small Python class, so you can plug in another model (Indic Parler-TTS, svara-TTS, a model running in its own virtual environment or on a server) without changing this repo:
+
+```json
+{ "language": "bn", "engine": "my_engines.parler:ParlerEngine", "voice": "voices/aditi" }
+```
+
+The module must be importable (put it in the repo or install it into `.venv`). The class says which languages it speaks, which files a voice folder needs and whether it has a voice of its own, and implements `prepare()` and `speak()`. The full contract is at the top of [`studio/tts.py`](../studio/tts.py), and [`tests/fake_engine.py`](../tests/fake_engine.py) is a minimal working example. Try an engine on one line with `studio.speak <voice> "text" out.wav --language bn --engine my_engines.parler:ParlerEngine`.
 
 ## Troubleshooting
 

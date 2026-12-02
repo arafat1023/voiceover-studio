@@ -1,10 +1,10 @@
 import pytest
 
-from studio.narrate import for_voice, read_scenes, split_phrases, word_error
+from studio.narrate import caption_text, for_voice, read_scenes, split_phrases, word_error
 
 
 def texts(parts):
-    return [text for text, _ in parts]
+    return [part.text for part in parts]
 
 
 def test_read_scenes(tmp_path):
@@ -31,7 +31,7 @@ def test_comma_scene_reads_list_items_separately(make_project):
     project = make_project({'language': 'en', 'comma_scenes': [2]})
     parts = split_phrases(project, 2, 'We track income, expenses and salaries.')
     assert texts(parts) == ['We track income,', 'expenses', 'and salaries.']
-    assert [gap for _, gap in parts[:-1]] == [0.8, 0.8]
+    assert [part.gap for part in parts[:-1]] == [0.8, 0.8]
 
 
 def test_slow_scene_uses_the_longer_gap(make_project):
@@ -56,6 +56,34 @@ def test_bangla_refuses_digits_english_allows_them(make_project):
     with pytest.raises(ValueError, match='digits'):
         for_voice(make_project(), 'মোট ৪০০০ টাকা।')
     assert for_voice(make_project({'language': 'en'}), 'Ten 10 minutes.') == 'Ten 10 minutes.'
+
+
+def test_speaker_tags_switch_speaker_and_emotion_until_the_next_tag(make_project):
+    project = make_project({'language': 'en'})
+    parts = split_phrases(project, 1, 'The door opened. {Rina: Afraid} Who is there? Hello? {tom} Only me.')
+    assert texts(parts) == ['The door opened.', 'Who is there?', 'Hello?', 'Only me.']
+    assert [(part.speaker, part.emotion) for part in parts] == [
+        ('narrator', None), ('rina', 'afraid'), ('rina', 'afraid'), ('tom', None)]
+
+
+def test_speaker_change_gets_the_longer_gap(make_project):
+    parts = split_phrases(make_project({'language': 'en'}), 1, 'One. Two. {rina} Three. {rina: sad} Four.')
+    assert [part.gap for part in parts] == [0.32, 0.5, 0.32, 0.32]
+
+
+def test_every_scene_starts_with_the_narrator(make_project):
+    parts = split_phrases(make_project({'language': 'en'}), 2, 'Plain text.')
+    assert (parts[0].speaker, parts[0].emotion) == ('narrator', None)
+
+
+def test_captions_drop_speaker_and_sound_tags():
+    assert caption_text('Hi. {tom: happy} Oh [laugh] really? [cough]') == 'Hi. Oh really?'
+
+
+def test_sound_tags_only_in_english(make_project):
+    assert for_voice(make_project({'language': 'en'}), 'Oh [laugh] really?') == 'Oh [laugh] really?'
+    with pytest.raises(ValueError, match='only in English'):
+        for_voice(make_project(), 'আচ্ছা [laugh] তাই?')
 
 
 def test_word_error_identical_text_is_zero():

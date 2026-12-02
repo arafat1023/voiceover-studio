@@ -1,32 +1,49 @@
-"""Text-to-speech in a cloned voice, fully local. One `Voice` class, two engines:
+"""Text-to-speech in a cloned voice, fully local. One `Voice` class over interchangeable engines:
 
-    bn  IndicF5 (F5-TTS trained on Indian languages). Needs reference.wav + reference.txt.
-    en  Chatterbox Turbo (Resemble AI). Needs only reference.wav (at least 5 s), or the folder
-        name "builtin" for the model's own voice. Its output carries Resemble's inaudible Perth
-        watermark, which marks the audio as AI-generated.
+    indicf5     Bangla (the default for "bn"). IndicF5, F5-TTS trained on Indian languages. Needs
+                reference.wav + reference.txt.
+    chatterbox  English (the default for "en"). Chatterbox Turbo (Resemble AI). Needs only
+                reference.wav (at least 5 s), or the folder name "builtin" for the model's own voice.
+                Its output carries Resemble's inaudible Perth watermark, which marks it as AI-generated.
 
-A voice is a folder with `reference.wav` (8-12 s of clean speech) and, for Bangla, `reference.txt`
+A voice is a folder with `reference.wav` (8-12 s of clean speech) and, for IndicF5, `reference.txt`
 (exactly what that clip says, English words written in Bangla script as spoken). Nothing is
-trained: every call imitates the reference, so any voice can speak either language.
+trained: every call imitates the reference, so any voice can speak either language. The clone also
+copies the clip's mood, so a voice can hold one subfolder per emotion (voices/rina/angry/...).
 
     from studio.tts import Voice
     voice = Voice('voices/speaker-00737', language='bn')
     audio, rate = voice.speak('আসসালামু আলাইকুম।', speed=0.9)
+    voice.use('voices/rina/angry')  # same model, another reference
+
+Adding an engine: project.json "engine": "mypackage.myengine:MyEngine" loads any class shaped like
+the two below, without changing this repo. Import heavy libraries inside __init__, not at the top
+of the module, so the text checks stay fast.
+
+    class MyEngine:
+        title = 'My TTS'              # for messages
+        languages = ('bn',)           # language codes it speaks ('*' = any the studio supports)
+        files = ('reference.wav',)    # what a voice folder must hold
+        builtin = False               # True if voice "builtin" (None below) means its own voice
+
+        def __init__(self, device: str, language: str): ...    # load the model once
+        def prepare(self, voice: Path | None) -> None: ...      # get ready to speak in this folder
+        def speak(self, text, speed, seconds, voice) -> tuple[np.ndarray, int]: ...
+            # mono float audio and its sample rate; speed < 1 is slower; seconds, when set, is the
+            # length the clip must have (use stretch() below if the model cannot do it itself)
 """
 import subprocess
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-import torch
 
-from studio.config import STUDIO_ROOT
+from studio.config import STUDIO_ROOT, load_engine_class, pick_engine, resolve_voice
 
 MODEL_DIR = STUDIO_ROOT / 'models' / 'indicf5-base'
 # IndicF5's architecture (from its model.py).
 DIT_CONFIG = dict(dim=1024, depth=22, heads=16, ff_mult=2, text_dim=512, conv_layers=4)
 SAMPLE_RATE = 24000
-BUILTIN = 'builtin'
 LANGUAGE_NAMES = {'bn': 'Bangla', 'en': 'English'}
 
 
@@ -38,17 +55,13 @@ def not_installed(language: str) -> SystemExit:
 def pick_device(requested: str = 'auto') -> str:
     if requested != 'auto':
         return requested
+    try:
+        import torch
+    except ImportError:  # an engine that runs elsewhere (another venv, a server) needs no torch here
+        return 'cpu'
     if torch.backends.mps.is_available():
         return 'mps'
     return 'cuda' if torch.cuda.is_available() else 'cpu'
-
-
-def resolve_voice(voice_dir: str | Path) -> Path | None:
-    """The voice folder, or None for the English engine's built-in voice."""
-    if str(voice_dir) == BUILTIN or Path(voice_dir).name == BUILTIN:
-        return None
-    voice = Path(voice_dir)
-    return voice if voice.is_absolute() else STUDIO_ROOT / voice
 
 
 def stretch(audio: np.ndarray, rate: int, factor: float) -> np.ndarray:
@@ -73,7 +86,7 @@ def normalise(audio: np.ndarray) -> np.ndarray:
 
 
 class IndicF5Engine:
-    def __init__(self, voice: Path | None, device: str):
+    def __init__(self, device: str, language: str = 'bn'):
         try:
             from f5_tts.infer.utils_infer import load_model, load_vocoder, preprocess_ref_audio_text
             from f5_tts.model import DiT
@@ -82,8 +95,8 @@ class IndicF5Engine:
         from safetensors.torch import load_file
         if not (MODEL_DIR / 'model.safetensors').exists():
             raise not_installed('bn')
-        if voice is None:
-            raise SystemExit('Bangla needs a voice folder with reference.wav + reference.txt (no built-in voice)')
+        self.preprocess = preprocess_ref_audio_text
+        self.references = {}
         self.device = device
         self.model = load_model(DiT, DIT_CONFIG, mel_spec_type='vocos',
                                 vocab_file=str(MODEL_DIR / 'checkpoints' / 'vocab.txt'), device=device)
@@ -98,24 +111,32 @@ class IndicF5Engine:
         self.model.load_state_dict(state, strict=True)
         self.model = self.model.to(device).eval()
         self.vocoder = load_vocoder(vocoder_name='vocos', is_local=False, device=device)
-        self.ref_audio, self.ref_text = preprocess_ref_audio_text(
-            str(voice / 'reference.wav'), (voice / 'reference.txt').read_text(encoding='utf-8').strip())
-        self.ref_seconds = sf.info(self.ref_audio).duration
 
-    def speak(self, text: str, speed: float, seconds: float | None) -> tuple[np.ndarray, int]:
+    def prepare(self, voice: Path | None) -> None:
+        if voice is None:
+            raise SystemExit('Bangla needs a voice folder with reference.wav + reference.txt (no built-in voice)')
+        if voice not in self.references:
+            ref_audio, ref_text = self.preprocess(
+                str(voice / 'reference.wav'), (voice / 'reference.txt').read_text(encoding='utf-8').strip())
+            self.references[voice] = ref_audio, ref_text, sf.info(ref_audio).duration
+
+    def speak(self, text: str, speed: float, seconds: float | None, voice: Path | None) -> tuple[np.ndarray, int]:
+        import torch
         from f5_tts.infer.utils_infer import infer_process
+        ref_audio, ref_text, ref_seconds = self.references[voice]
         with torch.inference_mode():
             audio, rate, _ = infer_process(
-                self.ref_audio, self.ref_text, text, self.model, self.vocoder, mel_spec_type='vocos',
-                speed=speed, device=self.device, fix_duration=self.ref_seconds + seconds if seconds else None)
+                ref_audio, ref_text, text, self.model, self.vocoder, mel_spec_type='vocos',
+                speed=speed, device=self.device, fix_duration=ref_seconds + seconds if seconds else None)
         return normalise(audio), rate or SAMPLE_RATE
 
 
 class ChatterboxEngine:
     """Chatterbox Turbo has no speed or length control, so both are applied afterwards with a
-    pitch-preserving time stretch."""
+    pitch-preserving time stretch. It has no emotion setting either (Turbo ignores `exaggeration`):
+    the mood comes from the reference clip, plus sound tags in the text such as [laugh] or [cough]."""
 
-    def __init__(self, voice: Path | None, device: str):
+    def __init__(self, device: str, language: str = 'en'):
         import librosa
         try:
             from chatterbox.tts_turbo import ChatterboxTurboTTS
@@ -123,13 +144,19 @@ class ChatterboxEngine:
             raise not_installed('en') from None
         self.librosa = librosa
         self.model = ChatterboxTurboTTS.from_pretrained(device=device)
-        if voice is not None:
+        self.references = {None: self.model.conds}  # None = the built-in voice
+
+    def prepare(self, voice: Path | None) -> None:
+        if voice not in self.references:
             reference = voice / 'reference.wav'
             if sf.info(str(reference)).duration <= 5.0:
                 raise SystemExit(f'{reference} must be longer than 5 s for the English engine')
             self.model.prepare_conditionals(str(reference))
+            self.references[voice] = self.model.conds
 
-    def speak(self, text: str, speed: float, seconds: float | None) -> tuple[np.ndarray, int]:
+    def speak(self, text: str, speed: float, seconds: float | None, voice: Path | None) -> tuple[np.ndarray, int]:
+        import torch
+        self.model.conds = self.references[voice]
         with torch.inference_mode():
             audio = self.model.generate(text).squeeze(0).cpu().numpy()
         rate = self.model.sr
@@ -141,18 +168,27 @@ class ChatterboxEngine:
         return normalise(audio), rate
 
 
-ENGINES = {'bn': IndicF5Engine, 'en': ChatterboxEngine}
+# Must match config.ENGINE_SPECS (a test checks this).
+ENGINES = {'indicf5': IndicF5Engine, 'chatterbox': ChatterboxEngine}
 
 
 class Voice:
-    """A loaded model plus one reference voice. Load once, speak many lines."""
+    """A loaded model plus the reference voice it speaks in. Load once, speak many lines, and switch
+    references (speakers, or one speaker's emotions) without reloading the model."""
 
-    def __init__(self, voice_dir: str | Path, language: str = 'bn', device: str = 'auto'):
-        if language not in ENGINES:
-            raise SystemExit(f'language must be one of {", ".join(ENGINES)}, not {language!r}')
+    def __init__(self, voice_dir: str | Path | None, language: str = 'bn', device: str = 'auto',
+                 engine: str | None = None):
         self.language = language
-        self.engine = ENGINES[language](resolve_voice(voice_dir), pick_device(device))
+        self.engine_name = pick_engine(language, engine)
+        cls = ENGINES.get(self.engine_name) or load_engine_class(self.engine_name)
+        self.engine = cls(pick_device(device), language)
+        self.use(voice_dir)
+
+    def use(self, voice_dir: str | Path | None) -> None:
+        """Speak from now on in this reference folder ("builtin" or None = the engine's own voice)."""
+        self.reference = resolve_voice(voice_dir)
+        self.engine.prepare(self.reference)
 
     def speak(self, text: str, speed: float = 0.9, seconds: float | None = None) -> tuple[np.ndarray, int]:
         """`speed` below 1 is slower. `seconds` forces the clip length (short phrases the model rushes)."""
-        return self.engine.speak(text, speed, seconds)
+        return self.engine.speak(text, speed, seconds, self.reference)

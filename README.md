@@ -7,6 +7,7 @@ Make narrated product-demo videos in **Bangla or English**, using a **cloned voi
 You provide a script, some screenshots and a short voice recording. You get back a 1080p MP4 with:
 
 - narration in the cloned voice (zero-shot cloning; nothing is trained)
+- several characters if you want, each with their own voice and emotions ([guide](docs/GUIDE.md#characters-and-emotions))
 - highlight boxes that light up as each element is mentioned
 - burned-in captions, synced phrase by phrase
 - title and closing cards, step-by-step process diagrams and picture-in-picture insets
@@ -182,6 +183,13 @@ Then fill in the project:
 - In `cues.json`, set which words trigger which highlight box.
 
 **3. Build.**
+
+```bash
+.venv/bin/python -m studio.make projects/my-demo            # narrate, cards, check cues, build
+.venv/bin/python -m studio.make projects/my-demo --styled   # the same, with the animated Remotion render
+```
+
+Run it again after any edit: only phrases whose text changed are spoken again, and cards and the video are rebuilt only when their inputs changed. Each step also runs on its own:
 
 ```bash
 .venv/bin/python -m studio.narrate projects/my-demo        # voice, scene by scene

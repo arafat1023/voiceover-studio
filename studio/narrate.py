@@ -1,6 +1,6 @@
 """Generate the narration: one clip per scene, spoken one phrase at a time, with exact timings.
 
-    .venv/bin/python -m studio.narrate projects/<name> [--only 7,10]
+    .venv/bin/python -m studio.narrate projects/<name> [--only 7,10] [--fresh]
 
 Reads "### Scene N: ... **Narration:**" blocks from the project's pitch.md. Each scene is split into
 phrases (at the end of each sentence and at colons), each phrase is spoken separately and joined with
@@ -8,9 +8,23 @@ a short gap, so the start and end of every phrase is known. Writes narration/sce
 narration/timings.json (used for synced captions and highlights) and narration/captions.json (the
 original text).
 
+Takes are cached in narration/takes/, keyed by the spoken text, the voice clip, the engine, speed,
+fixed length and retakes. A run only speaks phrases that changed, and loads no model when none did,
+so editing one sentence and running again is quick. --fresh speaks everything again. A full run (no
+--only) deletes takes no phrase uses any more.
+
+Dialogue: a tag in the narration switches speaker and emotion until the next tag; every scene starts
+with the narrator, neutral. Sound tags like [laugh] are passed to the English engine and left out
+of the captions.
+    The door opened. {rina: afraid} Who's there? {tom} It's only me. [chuckle] {narrator} She laughed.
+
 project.json keys used (all optional):
     language         "bn" (default, IndicF5) or "en" (Chatterbox)
+    engine           another TTS engine for that language (see studio.tts)
     voice            voice folder (default voices/speaker-00737); "builtin" = English model's own voice
+    cast             {"rina": "voices/rina"}: the other speakers' voice folders. An emotion is a
+                     subfolder with its own clip: voices/rina/afraid/reference.wav (+ .txt for bn)
+    speaker_gap      silence when the speaker changes (default 0.5)
     speed            below 1 is slower (default 0.9)
     voice_spellings  {"সিএসভি": "সি-এস-ভি"}: the voice gets the right side, captions keep the left
     fixed_seconds    {"আসসালামু আলাইকুম।": 1.8}: force the length of short phrases
@@ -23,15 +37,17 @@ project.json keys used (all optional):
     retakes          extra takes per phrase when Whisper hears different words (default 0 = off)
 """
 import argparse
+import hashlib
 import json
 import re
 import unicodedata
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 import soundfile as sf
 
-from studio.config import Project
+from studio.config import NARRATOR, Project, reference_dir, resolve_voice
 
 if TYPE_CHECKING:
     from studio.tts import Voice
@@ -42,6 +58,21 @@ LIST_JOINERS = {'bn': '(?:এবং|আর)', 'en': '(?:and|or)'}
 # Speech recognisers used to check takes (only when "retakes" is set).
 ASR_MODELS = {'bn': 'bengaliAI/tugstugi_bengaliai-asr_whisper-medium', 'en': 'openai/whisper-small'}
 GOOD_ENOUGH = 0.1
+# {speaker} or {speaker: emotion}; [laugh], [cough], ... are Chatterbox Turbo's sound tags.
+SPEAKER_TAG = re.compile(r'\{\s*([^{}:]+?)\s*(?::\s*([^{}]*?)\s*)?\}')
+SOUND_TAG = re.compile(r'\s*\[[a-z ]+\]')
+
+
+class Phrase(NamedTuple):
+    text: str
+    gap: float  # silence after it
+    speaker: str = NARRATOR
+    emotion: str | None = None  # None = neutral
+
+
+def caption_text(text: str) -> str:
+    """What the captions show and the cues match: the text without speaker and sound tags."""
+    return re.sub(r'\s+', ' ', SOUND_TAG.sub('', SPEAKER_TAG.sub(' ', text))).strip()
 
 
 def read_scenes(pitch) -> dict[int, str]:
@@ -52,8 +83,30 @@ def read_scenes(pitch) -> dict[int, str]:
     return scenes
 
 
-def split_phrases(project: Project, number: int, text: str) -> list[tuple[str, float]]:
-    """Phrases with the silence that follows each one."""
+def split_phrases(project: Project, number: int, text: str) -> list[Phrase]:
+    """Phrases with the silence that follows each one and who says them, in which mood."""
+    pieces = SPEAKER_TAG.split(text)  # text, speaker, emotion, text, ...
+    speaker_gap = project.get('speaker_gap', 0.5)
+    parts, speaker, emotion = [], NARRATOR, None
+    for index in range(0, len(pieces), 3):
+        if index:
+            new_speaker, emotion = pieces[index - 2].lower(), (pieces[index - 1] or '').lower() or None
+            if parts and new_speaker != speaker:
+                parts[-1] = parts[-1]._replace(gap=max(parts[-1].gap, speaker_gap))
+            speaker = new_speaker
+        parts += [Phrase(phrase, gap, speaker, emotion) for phrase, gap in _sentences(project, number, pieces[index])]
+    marker = project.get('pause_before', {}).get(str(number))
+    if marker:
+        for index, part in enumerate(parts):
+            if marker in part.text:
+                first, second = part.text.split(marker, 1)
+                parts[index:index + 1] = [part._replace(text=first.rstrip(' ,'), gap=project.get('pause_seconds', 0.5)),
+                                          part._replace(text=marker + second)]
+                break
+    return parts
+
+
+def _sentences(project: Project, number: int, text: str) -> list[tuple[str, float]]:
     language = project.language
     sentence_gap = project.get('sentence_gap', 0.32)
     colon_gap = project.get('colon_gap', 0.18)
@@ -70,13 +123,6 @@ def split_phrases(project: Project, number: int, text: str) -> list[tuple[str, f
             continue
         items = [item.strip() for item in re.split(rf'(?<=,)\s+|\s+(?={LIST_JOINERS[language]}\s)', phrase) if item.strip()]
         parts += [(item, comma_gap) for item in items[:-1]] + [(items[-1], gap)]
-    marker = project.get('pause_before', {}).get(str(number))
-    if marker:
-        for index, (phrase, gap) in enumerate(parts):
-            if marker in phrase:
-                first, second = phrase.split(marker, 1)
-                parts[index:index + 1] = [(first.rstrip(' ,'), project.get('pause_seconds', 0.5)), (marker + second, gap)]
-                break
     return parts
 
 
@@ -85,6 +131,8 @@ def for_voice(project: Project, text: str) -> str:
         text = text.replace(plain, spoken)
     if project.get('require_word_numbers', project.language == 'bn') and re.search(r'[0-9০-৯]', text):
         raise ValueError(f'digits in narration (write numbers in words): {text[:60]}')
+    if project.language != 'en' and SOUND_TAG.search(text):
+        raise ValueError(f'sound tags like [laugh] work only in English: {text[:60]}')
     return text
 
 
@@ -136,7 +184,7 @@ def best_take(voice: 'Voice', checker: TakeChecker | None, retakes: int, text: s
         audio, rate = voice.speak(spoken, speed=speed, seconds=seconds)
         if checker is None:
             return audio, rate
-        error = checker.score(spoken, audio, rate)
+        error = checker.score(SOUND_TAG.sub('', spoken), audio, rate)
         if best is None or error < best[0]:
             best = (error, audio, rate)
         if error <= GOOD_ENOUGH:
@@ -146,46 +194,113 @@ def best_take(voice: 'Voice', checker: TakeChecker | None, retakes: int, text: s
     return best[1], best[2]
 
 
+class TakeCache:
+    """Finished takes on disk, so unchanged phrases are not spoken again."""
+
+    VERSION = 1  # bump when the audio a key produces changes
+
+    def __init__(self, folder: Path, engine: str, language: str):
+        self.folder, self.engine, self.language = folder, engine, language
+        self.references: dict[Path | None, str] = {}
+        self.used: set[Path] = set()
+
+    def _reference(self, reference: Path | None) -> str:
+        if reference not in self.references:
+            digest = hashlib.sha256(b'builtin' if reference is None else b'')
+            if reference is not None:
+                for path in sorted(reference.iterdir()):
+                    if path.is_file() and path.name.startswith('reference.'):
+                        digest.update(path.name.encode() + b'\0' + path.read_bytes())
+            self.references[reference] = digest.hexdigest()
+        return self.references[reference]
+
+    def path(self, reference: Path | None, spoken: str, speed: float, seconds: float | None, retakes: int) -> Path:
+        key = json.dumps([self.VERSION, self.engine, self.language, self._reference(reference), spoken,
+                          round(speed, 4), seconds, retakes], ensure_ascii=False)
+        path = self.folder / f'{hashlib.sha256(key.encode()).hexdigest()[:24]}.wav'
+        self.used.add(path)
+        return path
+
+    def prune(self) -> int:
+        stale = [path for path in self.folder.glob('*.wav') if path not in self.used]
+        for path in stale:
+            path.unlink()
+        return len(stale)
+
+
+def narrate(project: Project, only: set[int] | None = None, voice_override: str | None = None,
+            speed: float | None = None, fresh: bool = False) -> None:
+    scenes = read_scenes(project.pitch)
+    wanted = only or set(scenes)
+    missing = sorted(wanted - set(scenes))
+    if missing:
+        raise SystemExit(f'no such scene in {project.pitch.name}: {", ".join(map(str, missing))}')
+    engine = project.engine
+    # Check the text and every speaker's clips before loading the model.
+    references = {}
+    for number in wanted:
+        for phrase in split_phrases(project, number, scenes[number]):
+            for_voice(project, phrase.text)
+            if (phrase.speaker, phrase.emotion) not in references:
+                voice_dir = (resolve_voice(voice_override) if voice_override and phrase.speaker == NARRATOR
+                             else project.speaker_voice(phrase.speaker))
+                references[phrase.speaker, phrase.emotion] = reference_dir(voice_dir, phrase.emotion, engine)
+
+    out = project.narration
+    out.mkdir(parents=True, exist_ok=True)
+    captions = {number: caption_text(text) for number, text in scenes.items()}
+    (out / 'captions.json').write_text(json.dumps(captions, ensure_ascii=False, indent=2), encoding='utf-8')
+    speed = speed or project.get('speed', 0.9)
+    fixed = project.get('fixed_seconds', {})
+    retakes = project.get('retakes', 0)
+    cache = TakeCache(out / 'takes', engine, project.language)
+    cache.folder.mkdir(exist_ok=True)
+    voice, checker = None, None  # loaded on the first phrase that is not cached
+
+    timings_path = out / 'timings.json'
+    timings = json.loads(timings_path.read_text(encoding='utf-8')) if timings_path.exists() else {}
+    for number in sorted(wanted):
+        pieces, phrases, clock, rate, spoken_now = [], [], 0.0, 24000, 0
+        for phrase in split_phrases(project, number, scenes[number]):
+            reference = references[phrase.speaker, phrase.emotion]
+            spoken, seconds = for_voice(project, phrase.text), fixed.get(phrase.text)
+            take = cache.path(reference, spoken, speed, seconds, retakes)
+            if take.exists() and not fresh:
+                audio, rate = sf.read(str(take), dtype='float32')
+            else:
+                if voice is None:
+                    from studio.tts import Voice  # imported here so cached runs need no PyTorch
+                    voice = Voice(reference, language=project.language, engine=engine)
+                    checker = TakeChecker(project.language) if retakes else None
+                voice.use(reference)
+                audio, rate = best_take(voice, checker, retakes, phrase.text, spoken, speed, seconds)
+                sf.write(str(take), audio, rate, subtype='FLOAT')
+                spoken_now += 1
+            phrases.append({'text': caption_text(phrase.text), 'start': round(clock, 3),
+                            'end': round(clock + len(audio) / rate, 3)})
+            pieces += [audio, np.zeros(int(rate * phrase.gap), dtype=np.float32)]
+            clock += len(audio) / rate + phrase.gap
+        audio = np.concatenate(pieces[:-1])
+        path = out / f'scene-{number:02d}.wav'
+        sf.write(str(path), audio, rate)
+        timings[str(number)] = phrases
+        timings_path.write_text(json.dumps(timings, ensure_ascii=False, indent=2), encoding='utf-8')
+        note = f'{spoken_now} new' if spoken_now < len(phrases) else 'all new'
+        print(f'scene {number:2d}: {len(audio) / rate:5.1f}s in {len(phrases)} phrases ({note}) -> {path.name}', flush=True)
+    if only is None:
+        cache.prune()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('project')
     parser.add_argument('--only', default='', help='comma-separated scene numbers')
     parser.add_argument('--voice', help='override the project voice folder')
     parser.add_argument('--speed', type=float, help='override the project speed')
+    parser.add_argument('--fresh', action='store_true', help='speak every phrase again, ignoring cached takes')
     args = parser.parse_args()
-
-    project = Project.load(args.project)
-    scenes = read_scenes(project.pitch)
-    wanted = {int(n) for n in args.only.split(',') if n} or set(scenes)
-    for number in wanted:
-        for phrase, _ in split_phrases(project, number, scenes[number]):
-            for_voice(project, phrase)  # fail on digits before loading the model
-
-    out = project.narration
-    out.mkdir(parents=True, exist_ok=True)
-    (out / 'captions.json').write_text(json.dumps(scenes, ensure_ascii=False, indent=2), encoding='utf-8')
-    from studio.tts import Voice  # imported here so the text logic above works without PyTorch
-    voice = Voice(args.voice or project.voice, language=project.language)
-    speed = args.speed or project.get('speed', 0.9)
-    fixed = project.get('fixed_seconds', {})
-    retakes = project.get('retakes', 0)
-    checker = TakeChecker(project.language) if retakes else None
-
-    timings_path = out / 'timings.json'
-    timings = json.loads(timings_path.read_text(encoding='utf-8')) if timings_path.exists() else {}
-    for number in sorted(wanted):
-        pieces, phrases, clock, rate = [], [], 0.0, 24000
-        for phrase, gap in split_phrases(project, number, scenes[number]):
-            audio, rate = best_take(voice, checker, retakes, phrase, for_voice(project, phrase), speed, fixed.get(phrase))
-            phrases.append({'text': phrase, 'start': round(clock, 3), 'end': round(clock + len(audio) / rate, 3)})
-            pieces += [audio, np.zeros(int(rate * gap), dtype=np.float32)]
-            clock += len(audio) / rate + gap
-        audio = np.concatenate(pieces[:-1])
-        path = out / f'scene-{number:02d}.wav'
-        sf.write(str(path), audio, rate)
-        timings[str(number)] = phrases
-        timings_path.write_text(json.dumps(timings, ensure_ascii=False, indent=2), encoding='utf-8')
-        print(f'scene {number:2d}: {len(audio) / rate:5.1f}s in {len(phrases)} phrases -> {path.name}', flush=True)
+    narrate(Project.load(args.project), {int(n) for n in args.only.split(',') if n} or None,
+            args.voice, args.speed, args.fresh)
 
 
 if __name__ == '__main__':
