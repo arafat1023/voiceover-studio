@@ -9,13 +9,14 @@ import path from 'path';
 const args = process.argv.slice(2);
 const dir = path.resolve(args[0]);
 const ci = args.indexOf('--cols'); const cols = ci > -1 ? +args[ci + 1] : 4;
-const times = args.slice(1).filter((a, i, all) => a !== '--cols' && all[i - 1] !== '--cols').map(Number);
+const times = args.slice(1).filter((a, i, all) => !a.startsWith('--') && !all[i - 1]?.startsWith('--')).map(Number);
 if (!times.length) { console.error('usage: node promo/stills.mjs <project-dir> <t1> <t2> ... [--cols 4]'); process.exit(1); }
 
 const qa = path.join(dir, 'qa'); fs.rmSync(qa, { recursive: true, force: true }); fs.mkdirSync(qa, { recursive: true });
-const TLJ = fs.readFileSync(path.join(dir, 'timeline.json'), 'utf8');
+const ti = args.indexOf('--timeline'); const TLJ = fs.readFileSync(path.join(dir, ti > -1 ? args[ti + 1] : 'timeline.json'), 'utf8');
+const [W, H] = JSON.parse(TLJ).size || [1080, 1920];
 const b = await chromium.launch({ channel: 'chrome' });
-const p = await b.newPage({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 0.5 });
+const p = await b.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 0.5 });
 await p.addInitScript(`window.TIMELINE=${TLJ};`);
 p.on('pageerror', e => console.error('PAGE ERROR', e.message));
 await p.goto('file://' + path.join(dir, 'site', 'index.html'));

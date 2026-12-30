@@ -145,6 +145,8 @@ node promo/render.mjs projects/myapp-promo --name MyApp       # 4 parts in paral
 Look at the still sheet before every full render. Check for captions over the phone, labels hidden behind cards, cut-off edges and text widows.
 
 - **Output:** `out/<Name>_9x16_1440x2560.mp4` (with `audio/mix.wav`), `…_voice_only.mp4` and `…_1080p.mp4`. Send the 1080p copy for review and WhatsApp; the 2K master is 170–360 MB.
+- **16:9:** add `"size": [1920, 1080]` at the top of the timeline file; the output is then named `_16x9_`. The template's scenes are laid out for 9:16, so a wide video needs its own layout in `site/index.html`.
+- **Several cuts in one project:** `--timeline <file>` (stills and render) and `--audio <folder>` (render) pick another timeline and audio folder.
 - **Speed:** frames are captured at 60 fps and blended to 30 for motion blur. On an M4 Pro a 53 s reel at 2K takes about 6–8 min with 4 parts. `--scale 1` renders 1080p directly and faster.
 - After rendering, pull a few frames from the final file (`ffmpeg -ss T -i out.mp4 -frames:v 1 x.jpg`) and look at them. You can't watch the motion or hear the mix, so ask the user for timecodes.
 
