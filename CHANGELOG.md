@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Optional Google voice:** `"engine": "studio.google_tts:GoogleEngine"` speaks through Gemini text-to-speech with your own API key. A scene is one request, cut into phrases at the pauses. The local engines stay the default.
+- **Engines can speak several phrases at once:** the optional `speak_many()`, for engines that pay per request.
 - **Promo videos in 16:9:** `"size": [1920, 1080]` in `timeline.json`, plus `--timeline` and `--audio` to keep several cuts in one project.
 - **One command:** `studio.make projects/<name>` narrates, draws cards, checks every cue and builds the video (`--styled` for the Remotion render). Each step is skipped when its inputs haven't changed.
 - **Only changed phrases are re-narrated:** takes are cached in `narration/takes/`, keyed by the spoken text, voice clip, engine and settings. A run where nothing changed loads no model. `--fresh` asks for new takes.

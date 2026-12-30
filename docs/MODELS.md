@@ -1,6 +1,6 @@
 # Models, data and licences
 
-Everything runs locally. Nothing is sent to a cloud TTS service. Licences below are as stated on each model's Hugging Face card or repository.
+Everything runs locally by default, and nothing is sent to a cloud TTS service unless a project asks for the optional [Google voice](GUIDE.md#google-voice-optional-cloud). Licences below are as stated on each model's Hugging Face card or repository.
 
 | Part | What it does | Source | Licence |
 |------|--------------|--------|---------|

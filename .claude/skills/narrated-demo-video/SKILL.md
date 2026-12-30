@@ -97,4 +97,5 @@ In guided mode, the steps marked ⏸ are where you stop for the user. In one-sho
 - Styled render: run it with the Bash sandbox off; its headless Chrome can't start inside it ("Target closed"). On some Macs a freshly downloaded headless Chrome also crashes on launch ("icudtl.dat not found in bundle") although its files are complete. Then link `styled/node_modules/.remotion/chrome-headless-shell` to a copy that already runs (from another Remotion project) with `ln -s`; copying it with `cp -R` doesn't help.
 - Styled render word timing is estimated within each phrase. If a caption word lights up visibly early or late, it's that estimate, not the narration.
 - English output carries Resemble's inaudible Perth watermark. Leave it in.
+- Google voice (docs/GUIDE.md, "Google voice") is an opt-in cloud engine that uses the user's own API key. Use it only when the user asks: it sends the script to Google and a billed key costs money. Never print the key, ask for it in chat or write it into the repo.
 - Voice audio and client projects are git-ignored. Don't commit or share them without consent.
