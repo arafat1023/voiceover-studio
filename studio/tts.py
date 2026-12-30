@@ -1,4 +1,4 @@
-"""Text-to-speech in a cloned voice, fully local. One `Voice` class over interchangeable engines:
+"""Text-to-speech in a cloned voice, local by default. One `Voice` class over interchangeable engines:
 
     indicf5     Bangla (the default for "bn"). IndicF5, F5-TTS trained on Indian languages. Needs
                 reference.wav + reference.txt.
@@ -31,6 +31,11 @@ of the module, so the text checks stay fast.
         def speak(self, text, speed, seconds, voice) -> tuple[np.ndarray, int]: ...
             # mono float audio and its sample rate; speed < 1 is slower; seconds, when set, is the
             # length the clip must have (use stretch() below if the model cannot do it itself)
+        def speak_many(self, texts, speed, voice) -> list[tuple[np.ndarray, int]] | None: ...
+            # optional, for engines that pay per request: several phrases of one speaker at once,
+            # one clip each. None = could not tell them apart; they are then spoken one by one.
+
+studio/google_tts.py is such an engine: an optional cloud voice that uses your own API key.
 """
 import subprocess
 from pathlib import Path
@@ -192,3 +197,10 @@ class Voice:
     def speak(self, text: str, speed: float = 0.9, seconds: float | None = None) -> tuple[np.ndarray, int]:
         """`speed` below 1 is slower. `seconds` forces the clip length (short phrases the model rushes)."""
         return self.engine.speak(text, speed, seconds, self.reference)
+
+    @property
+    def speaks_many(self) -> bool:
+        return hasattr(self.engine, 'speak_many')
+
+    def speak_many(self, texts: list[str], speed: float = 0.9) -> list[tuple[np.ndarray, int]] | None:
+        return self.engine.speak_many(texts, speed, self.reference)

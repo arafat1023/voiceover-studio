@@ -28,6 +28,6 @@ The unit tests cover the text, timing, caption and setup logic, and run `narrate
 ## Guidelines
 
 - Keep changes small and focused. Match the existing style (see `pyproject.toml`).
-- New engines: first try it as a plug-in (`"engine": "package.module:Class"`, contract at the top of `studio/tts.py`); it needs no change here. To ship one with the studio: the class in `studio/tts.py`, its entry in `ENGINE_SPECS` (`studio/config.py`), a `requirements-<lang>.txt`, setup.sh support, and the licence in `docs/MODELS.md`. Models must allow commercial use and run locally.
+- New engines: first try it as a plug-in (`"engine": "package.module:Class"`, contract at the top of `studio/tts.py`); it needs no change here. To ship one with the studio: the class in `studio/tts.py`, its entry in `ENGINE_SPECS` (`studio/config.py`), a `requirements-<lang>.txt`, setup.sh support, and the licence in `docs/MODELS.md`. Built-in models must allow commercial use and run locally. A cloud service can only be a plug-in that a project opts into with the user's own key, like `studio/google_tts.py`.
 - **Voices and consent:** never commit a real person's voice recording or transcript without their written consent. Corpus voices need their licence and credit (see `voices/speaker-00737/README.txt`).
 - Don't commit client material, generated videos or narration (the `.gitignore` covers the usual paths).

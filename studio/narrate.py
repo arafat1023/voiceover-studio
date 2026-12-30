@@ -194,6 +194,22 @@ def best_take(voice: 'Voice', checker: TakeChecker | None, retakes: int, text: s
     return best[1], best[2]
 
 
+def speak_together(voice: 'Voice', checker: TakeChecker | None, group: list[tuple], speed: float) -> int:
+    """Speak several phrases of one speaker in a single request and save them as takes. Whatever
+    cannot be told apart, or fails the check, is left for the phrase-by-phrase loop."""
+    voice.use(group[0][0])
+    clips = voice.speak_many([spoken for _, spoken, _ in group], speed=speed)
+    if clips is None:
+        print(f'  (could not split {len(group)} phrases, speaking them one by one)', flush=True)
+        return 0
+    saved = 0
+    for (_, spoken, take), (audio, rate) in zip(group, clips, strict=True):
+        if checker is None or checker.score(SOUND_TAG.sub('', spoken), audio, rate) <= GOOD_ENOUGH:
+            sf.write(str(take), audio, rate, subtype='FLOAT')
+            saved += 1
+    return saved
+
+
 class TakeCache:
     """Finished takes on disk, so unchanged phrases are not spoken again."""
 
@@ -261,20 +277,36 @@ def narrate(project: Project, only: set[int] | None = None, voice_override: str 
     timings = json.loads(timings_path.read_text(encoding='utf-8')) if timings_path.exists() else {}
     for number in sorted(wanted):
         pieces, phrases, clock, rate, spoken_now = [], [], 0.0, 24000, 0
+        script = []
         for phrase in split_phrases(project, number, scenes[number]):
             reference = references[phrase.speaker, phrase.emotion]
             spoken, seconds = for_voice(project, phrase.text), fixed.get(phrase.text)
-            take = cache.path(reference, spoken, speed, seconds, retakes)
-            if take.exists() and not fresh:
+            script.append((phrase, reference, spoken, seconds, cache.path(reference, spoken, speed, seconds, retakes)))
+        todo = {take: (reference, spoken, take, seconds) for _, reference, spoken, seconds, take in script
+                if fresh or not take.exists()}
+        if todo and voice is None:
+            from studio.tts import Voice  # imported here so cached runs need no PyTorch
+            voice = Voice(next(iter(todo.values()))[0], language=project.language, engine=engine)
+            checker = TakeChecker(project.language) if retakes else None
+        if todo and voice.speaks_many:
+            for reference in dict.fromkeys(item[0] for item in todo.values()):
+                group = [item[:3] for item in todo.values() if item[0] == reference and item[3] is None]
+                if len(group) > 1:
+                    if fresh:
+                        for _, _, take in group:
+                            take.unlink(missing_ok=True)
+                    spoken_now += speak_together(voice, checker, group, speed)
+                    for _, _, take in group:
+                        if take.exists():
+                            del todo[take]
+        for phrase, reference, spoken, seconds, take in script:
+            if take not in todo:
                 audio, rate = sf.read(str(take), dtype='float32')
             else:
-                if voice is None:
-                    from studio.tts import Voice  # imported here so cached runs need no PyTorch
-                    voice = Voice(reference, language=project.language, engine=engine)
-                    checker = TakeChecker(project.language) if retakes else None
                 voice.use(reference)
                 audio, rate = best_take(voice, checker, retakes, phrase.text, spoken, speed, seconds)
                 sf.write(str(take), audio, rate, subtype='FLOAT')
+                del todo[take]  # a phrase said twice in the scene is spoken once
                 spoken_now += 1
             phrases.append({'text': caption_text(phrase.text), 'start': round(clock, 3),
                             'end': round(clock + len(audio) / rate, 3)})

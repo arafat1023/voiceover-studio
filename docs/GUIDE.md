@@ -400,6 +400,35 @@ The voice comes from an engine: IndicF5 for Bangla and Chatterbox Turbo for Engl
 
 The module must be importable (put it in the repo or install it into `.venv`). The class says which languages it speaks, which files a voice folder needs and whether it has a voice of its own, and implements `prepare()` and `speak()`. The full contract is at the top of [`studio/tts.py`](../studio/tts.py), and [`tests/fake_engine.py`](../tests/fake_engine.py) is a minimal working example. Try an engine on one line with `studio.speak <voice> "text" out.wav --language bn --engine my_engines.parler:ParlerEngine`.
 
+### Google voice (optional, cloud)
+
+`studio/google_tts.py` speaks through Google's Gemini text-to-speech with **your own API key**. It needs no model download and covers Bangla, English and [many other languages](https://ai.google.dev/gemini-api/docs/speech-generation#languages). It is off unless a project asks for it.
+
+**Know before you use it:**
+- The narration text is sent to Google. On the free tier Google may use it to improve its products, so keep confidential scripts on the local engines or a paid key.
+- The free tier allows few requests per day ([your limits](https://aistudio.google.com/rate-limit)). A key from a project with billing turned on costs money ([prices](https://ai.google.dev/gemini-api/docs/pricing)); the studio can't tell which kind yours is.
+
+1. Create a key at https://aistudio.google.com/apikey and save it outside the repo. Run this, paste the key and press Enter; it isn't shown and stays out of your shell history:
+
+   ```bash
+   mkdir -p ~/.config/voiceover-studio && (umask 077; read -rs KEY; printf %s "$KEY" > ~/.config/voiceover-studio/google-key)
+   ```
+
+   Or set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`, which wins if both are set).
+2. Choose the engine in `project.json`. `speed` 1.0 keeps Google's own pace:
+
+   ```json
+   { "language": "bn", "engine": "studio.google_tts:GoogleEngine", "voice": "builtin", "speed": 1.0 }
+   ```
+
+3. For another voice or a speaking style, make a voice folder with a `reference.json` and set `"voice": "voices/presenter"`. Names are in [Google's list](https://ai.google.dev/gemini-api/docs/speech-generation#voices). Emotions work as usual, as subfolders (`voices/presenter/excited/reference.json`):
+
+   ```json
+   { "voice": "Sulafat", "style": "warm, clear and unhurried" }
+   ```
+
+Each scene is one request per speaker and mood, cut into phrases at the pauses, so captions and highlights stay in sync. If the cuts can't be found, that scene is spoken phrase by phrase, which takes more requests; so do `retakes` and `fixed_seconds`. Finished phrases are cached: when the daily limit stops a run, start the same command again later and it carries on.
+
 ## Troubleshooting
 
 | Message or symptom | Cause and fix |

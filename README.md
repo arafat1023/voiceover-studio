@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/arafat1023/voiceover-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/arafat1023/voiceover-studio/actions/workflows/ci.yml) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE) ![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg) ![Bangla | English](https://img.shields.io/badge/languages-Bangla%20%7C%20English-orange.svg)
 
-Make narrated product-demo videos in **Bangla or English**, using a **cloned voice**. Everything runs on your own machine: no cloud TTS service and no per-minute fees.
+Make narrated product-demo videos in **Bangla or English**, using a **cloned voice**. Everything runs on your own machine: no cloud TTS service and no per-minute fees. (If you prefer Google's voices, you can [plug in your own API key](docs/GUIDE.md#google-voice-optional-cloud).)
 
 You provide a script, some screenshots and a short voice recording. You get back a 1080p MP4 with:
 
