@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Promo videos in 16:9:** `"size": [1920, 1080]` in `timeline.json`, plus `--timeline` and `--audio` to keep several cuts in one project.
 - **One command:** `studio.make projects/<name>` narrates, draws cards, checks every cue and builds the video (`--styled` for the Remotion render). Each step is skipped when its inputs haven't changed.
 - **Only changed phrases are re-narrated:** takes are cached in `narration/takes/`, keyed by the spoken text, voice clip, engine and settings. A run where nothing changed loads no model. `--fresh` asks for new takes.
 - **Pluggable voice engines:** project.json `"engine"` picks the TTS engine, and `"package.module:Class"` loads one from outside the repo. PyTorch is imported only by the built-in engines.
